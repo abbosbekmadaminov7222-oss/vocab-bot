@@ -76,35 +76,56 @@ async function bootstrap(): Promise<void> {
   // 5. Launch Bot in Webhook or Long-Polling Runner mode
   if (env.BOT_MODE === "webhook") {
     const webhookUrl = `${env.WEBHOOK_DOMAIN}${env.WEBHOOK_PATH}`;
-    await bot.api.setWebhook(webhookUrl, {
-      secret_token: env.WEBHOOK_SECRET,
-      drop_pending_updates: true,
-    });
-
     const handleUpdate = webhookCallback(bot, "http", {
       secretToken: env.WEBHOOK_SECRET,
     });
 
-    httpServer = http.createServer(async (req, res) => {
-      if (req.method === "POST" && req.url === env.WEBHOOK_PATH) {
-        await handleUpdate(req, res);
-      } else if (req.method === "GET" && (req.url === "/" || req.url === "/health")) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ status: "ok", mode: "webhook", uptime: process.uptime() }));
-      } else {
-        res.writeHead(404);
-        res.end("Not Found");
-      }
+    // Listen on PORT first so Render healthcheck succeeds immediately and incoming webhooks are accepted
+    await new Promise<void>((resolve) => {
+      httpServer = http.createServer(async (req, res) => {
+        if (req.method === "POST" && req.url === env.WEBHOOK_PATH) {
+          await handleUpdate(req, res);
+        } else if (
+          req.method === "GET" &&
+          (req.url === "/" || req.url === "/health")
+        ) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              status: "ok",
+              bot: "@Quiz722bot",
+              mode: "webhook",
+              uptime: process.uptime(),
+            })
+          );
+        } else {
+          res.writeHead(404);
+          res.end("Not Found");
+        }
+      });
+
+      httpServer.listen(env.PORT, "0.0.0.0", () => {
+        logger.info(
+          { port: env.PORT, webhookUrl },
+          "🚀 Bot HTTP server listening in WEBHOOK mode"
+        );
+        resolve();
+      });
     });
 
-    httpServer.listen(env.PORT, "0.0.0.0", () => {
-      logger.info(
-        { port: env.PORT, webhookUrl },
-        "🚀 Bot running in WEBHOOK mode"
-      );
-    });
+    // Register webhook without dropping pending updates (preserves wake-up messages on cold start!)
+    const currentInfo = await bot.api.getWebhookInfo();
+    if (currentInfo.url !== webhookUrl) {
+      await bot.api.setWebhook(webhookUrl, {
+        secret_token: env.WEBHOOK_SECRET,
+        drop_pending_updates: false,
+      });
+      logger.info({ webhookUrl }, "✅ Telegram Webhook registered");
+    } else {
+      logger.info({ webhookUrl }, "✅ Telegram Webhook already active");
+    }
   } else {
-    // Also start healthcheck HTTP server on PORT for cloud platforms (Render, Koyeb, FadeHost)
+    // Also start healthcheck HTTP server on PORT for cloud platforms
     httpServer = http.createServer((_req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
@@ -118,7 +139,10 @@ async function bootstrap(): Promise<void> {
     });
 
     httpServer.on("error", (err) => {
-      logger.warn({ err }, "Healthcheck HTTP server port busy, continuing polling");
+      logger.warn(
+        { err },
+        "Healthcheck HTTP server port busy, continuing polling"
+      );
     });
 
     httpServer.listen(env.PORT, "0.0.0.0", () => {

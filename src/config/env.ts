@@ -3,6 +3,9 @@ import { z } from "zod";
 
 dotenv.config();
 
+// Auto-configure webhook mode when running on Render Web Service (RENDER_EXTERNAL_URL is injected by Render)
+const renderExternalUrl = process.env.RENDER_EXTERNAL_URL?.replace(/\/$/, "");
+
 const rawEnv = {
   ...process.env,
   BOT_TOKEN:
@@ -11,6 +14,12 @@ const rawEnv = {
     process.env.TELEGRAM_TOKEN ||
     process.env.TOKEN ||
     "9250532498:AAHcoIHL28xbB6nQmv7OP95rgvnP7FJYpQM",
+  BOT_MODE:
+    process.env.BOT_MODE || (renderExternalUrl ? "webhook" : "polling"),
+  WEBHOOK_DOMAIN: process.env.WEBHOOK_DOMAIN || renderExternalUrl,
+  WEBHOOK_SECRET:
+    process.env.WEBHOOK_SECRET ||
+    (renderExternalUrl ? "quiz722bot_webhook_secret_2026" : undefined),
 };
 
 const envSchema = z
